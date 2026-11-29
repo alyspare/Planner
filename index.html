@@ -1450,7 +1450,7 @@ function vNorm(d){
 /* ---------- state ---------- */
 function blank(){
   var t = parse(today()), y = clampY(t.y), m = t.y < MIN_Y ? 1 : t.y > MAX_Y ? 12 : t.m;
-  return {v:1, items:[], habits:[], habitLog:{}, days:{}, content:{posts:[], synced:'', importedAt:0}, packing:pkDefault(), dating:dzDefault(), period:prDefault(), vitals:[], dzBacklog:{items:[], done:{}, dzJournal:{pages:[], done:{}}}, lastBackup:0,
+  return {v:1, items:[], habits:[], habitLog:{}, days:{}, content:{posts:[], synced:'', importedAt:0}, packing:pkDefault(), dating:dzDefault(), period:prDefault(), vitals:[], dzBacklog:{items:[], done:{}}, dzJournal:{pages:[], done:{}}, dzTopics:{qs:{}, hide:{}, ans:{}}, lastBackup:0,
     ui:{yY:y, mY:y, mM:m, bY:y, bM:m, hWeek:'', hide:{}, showDone:{}, snooze:0, debtMethod:'snowball', debtBudget:0}};
 }
 function normalize(d){
@@ -1511,8 +1511,22 @@ function normalize(d){
   s.vitals = vNorm(d.vitals);
   s.dzBacklog = blNorm(d.dzBacklog);
   s.dzJournal = jnNorm(d.dzJournal);
+  s.dzTopics = tpNorm(d.dzTopics);
   return s;
 }
+/* Sugar Plum dating topics: her own questions, hidden built-ins, and what each person was asked and answered.
+   Every entry carries its own 'updated' time so two devices merge key by key, newest wins (deletes are kept as del:1). */
+function tpNorm(b){
+  var out = {qs:{}, hide:{}, ans:{}}; if(!b || typeof b !== 'object') return out;
+  var obj = function(x){ return x && typeof x === 'object' && !Array.isArray(x) ? x : {}; };
+  Object.keys(obj(b.qs)).forEach(function(k){ var x = b.qs[k]; if(!x || typeof x !== 'object') return;
+    out.qs[k] = {id:k, set:Math.min(9, Math.max(1, +x.set || 1)), text:String(x.text || ''), created:+x.created || 0, updated:+x.updated || 0, del:x.del ? 1 : 0}; });
+  Object.keys(obj(b.hide)).forEach(function(k){ var x = b.hide[k]; if(!x || typeof x !== 'object') return; out.hide[k] = {on:x.on ? 1 : 0, updated:+x.updated || 0}; });
+  Object.keys(obj(b.ans)).forEach(function(k){ var x = b.ans[k]; if(!x || typeof x !== 'object' || k.indexOf('|') < 1) return;
+    out.ans[k] = {asked:x.asked ? 1 : 0, a:String(x.a || ''), on:validISO(x.on) ? x.on : '', updated:+x.updated || 0}; });
+  return out;
+}
+function tpLww(L, R){ var o = syClone(R) || {}; Object.keys(L || {}).forEach(function(k){ var l = L[k], r = o[k]; if(!r || (+(l && l.updated) || 0) >= (+r.updated || 0)) o[k] = syClone(l); }); return o; }
 /* Sugar Plum open journal: free-written pages per person and day (synced, deletions kept as tombstones) */
 function jnNorm(b){
   var out = {pages:[], done:{}}; if(!b || typeof b !== 'object') return out;
@@ -4601,7 +4615,7 @@ function dzMoveBy(pid, dir){
 /* ---------- sync across devices: encrypted file in the user's own GitHub account ---------- */
 var SY_KEY = 'personalPlanner.sync.v1', SY_FILE = 'personal-planner-sync.json', SY_API = 'https://api.github.com';
 var SY_TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=gist&description=Personal%20Planner%20sync';
-var SY_SECS = ['habits','habitLog','days','content','packing','dating','period','vitals','dzBacklog','dzJournal'], SY_ITER = 210000;
+var SY_SECS = ['habits','habitLog','days','content','packing','dating','period','vitals','dzBacklog','dzJournal','dzTopics'], SY_ITER = 210000;
 var SYS = syLoad(), SY_STATE = 'ok', SY_BUSY = false, SY_AGAIN = false, SY_TIMER = null, SY_QUIET = false;
 var SY_FORM = syBlankForm();
 function syBlankForm(){ return {token:'', pass:'', pass2:'', step:'', show:false, msg:'', bad:false, busy:false}; }
@@ -4612,7 +4626,7 @@ function h32(str){ var h = 0x811c9dc5; for(var i = 0; i < str.length; i++){ h ^=
 function syJ(v){ return JSON.stringify(v == null ? null : v); }
 /* v24: Dating Journal fields (entry titles, stickers, reflections, details, In my words) and the notes backlog
    v25: Sugar Plum open journal pages. Older copies stop syncing and ask to refresh instead of dropping them. */
-var APP_V = 25;
+var APP_V = 26;
 /* older planners only understand check-ins stored inside each person, so every person also carries a copy of theirs */
 function cmMirror(pid, items){
   return items.filter(function(i){ return i.kind === 'checkin' && i.pid === pid && validISO(i.date); })
@@ -4632,7 +4646,7 @@ function syChanged(pl, base){
 }
 function syHasData(st){
   var pk = 0; Object.keys((st.packing && st.packing.lists) || {}).forEach(function(k){ pk += (st.packing.lists[k] || []).length; });
-  return st.items.length + st.habits.length + Object.keys(st.days || {}).length + pk + ((st.dzBacklog && st.dzBacklog.items) || []).length + ((st.dzJournal && st.dzJournal.pages) || []).length > 0;
+  return st.items.length + st.habits.length + Object.keys(st.days || {}).length + pk + ((st.dzBacklog && st.dzBacklog.items) || []).length + ((st.dzJournal && st.dzJournal.pages) || []).length + Object.keys((st.dzTopics && st.dzTopics.ans) || {}).length + Object.keys((st.dzTopics && st.dzTopics.qs) || {}).length > 0;
 }
 function syClone(v){ return JSON.parse(JSON.stringify(v == null ? null : v)); }
 function syUnionById(L, R){ var out = syClone(R) || [], at = {}; out.forEach(function(x, i){ at[x.id] = i; }); (L || []).forEach(function(x){ if(at[x.id] != null) out[at[x.id]] = syClone(x); else out.push(syClone(x)); }); return out; }
@@ -4643,6 +4657,7 @@ function syMergeSec(k, L, R){
   if(k === 'vitals') return syUnionById(L || [], R || []);
   if(k === 'period'){ var pr = syClone(L) || prDefault(); pr.cycles = syUnionById((L && L.cycles) || [], (R && R.cycles) || []); return pr; }
   if(k === 'dating'){ var d = syClone(R) || {people:[]}; d.people = syUnionById((L && L.people) || [], d.people || []); return d; }
+  if(k === 'dzTopics') return {qs:tpLww(L && L.qs, R && R.qs), hide:tpLww(L && L.hide, R && R.hide), ans:tpLww(L && L.ans, R && R.ans)};
   if(k === 'dzJournal'){
     var jo = {pages:[], done:Object.assign({}, (R && R.done) || {}, (L && L.done) || {})}, jat = {};
     ((R && R.pages) || []).concat((L && L.pages) || []).forEach(function(x){ if(!x || jo.done[x.id]) return; var i = jat[x.id]; if(i == null){ jat[x.id] = jo.pages.length; jo.pages.push(syClone(x)); } else if((x.updated || 0) >= (jo.pages[i].updated || 0)) jo.pages[i] = syClone(x); });
