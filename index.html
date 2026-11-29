@@ -831,6 +831,16 @@ main.sw-r{animation:swInR .24s ease-out}
 .sy-choose{border-top:1px solid var(--line);padding-top:10px}
 .sy-choose p{margin:0 0 8px}
 .sy-sec .steps a.btn{margin-bottom:4px;text-decoration:none}
+.ic-sec{margin-top:14px}
+.ic-sec.on{border-color:#BFDCC2;background:#F6FBF5}
+.ic-sec > p{margin:0 0 10px;font-size:13.5px;line-height:1.5}
+.ic-how{border-top:1px solid var(--line);padding-top:10px}
+.ic-how summary{cursor:pointer;font-weight:700;font-size:14px;min-height:32px;display:flex;align-items:center}
+.ic-cps{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 4px}
+.ic-cp{min-height:38px}
+.ic-steps li{margin-bottom:8px;font-size:13.5px;line-height:1.5}
+.ic-code,.ic-steps code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;background:#F4EEE9;border-radius:6px;padding:1px 6px;overflow-wrap:anywhere}
+.ic-code{display:block;margin:6px 0;padding:8px 10px}
 
 /* times, self-care types */
 .af-time input[type=time].ctl{width:120px}
@@ -1607,7 +1617,7 @@ function isDone(it){
   }
 }
 function goalYear(g){ return validISO(g.date) ? parse(g.date).y : (g.year || parse(today()).y); }
-function isOverdue(it){ return !isDone(it) && validISO(it.date) && it.date < today() && (it.kind === 'task' || it.kind === 'goal' || it.kind === 'project' || it.kind === 'checkin'); }
+function isOverdue(it){ return it.src !== 'ical' && !isDone(it) && validISO(it.date) && it.date < today() && (it.kind === 'task' || it.kind === 'goal' || it.kind === 'project' || it.kind === 'checkin'); }
 
 function newItem(kind, props){
   var it = Object.assign({id:uid(), kind:kind, name:'', date:'', description:'', notes:'', subtasks:[], reminder:'', reminderTime:'09:00', created:Date.now()}, props || {});
@@ -2331,7 +2341,7 @@ function summaryHTML(pg){
   var cats = SUM_CATS[pg] || SUMMARY_ORDER, solo = cats.length === 1, P = periodOf(pg), r = [P.start, P.end], t = today(), isNow = t >= r[0] && t <= r[1];
   function inR(d){ return validISO(d) && d >= r[0] && d <= r[1]; }
   function tk(pg2){ var a = S.items.filter(function(i){ return i.kind === 'task' && i.page === pg2; });
-    return {done:a.filter(function(i){ return i.done && inR(i.doneDate); }).length, open:a.filter(function(i){ return !i.done && inR(i.date); }).length, late:a.filter(function(i){ return !i.done && inR(i.date) && i.date < t; }).length}; }
+    return {done:a.filter(function(i){ return i.done && inR(i.doneDate); }).length, open:a.filter(function(i){ return !i.done && inR(i.date); }).length, late:a.filter(function(i){ return !i.done && i.src !== 'ical' && inR(i.date) && i.date < t; }).length}; }
   function card(cat, title, bigN, bigL, stats, note){
     return '<article class="card sm-card" style="border-top-color:var(--' + cat + '-mid)"><div class="sm-head">' + catIcon(cat) + '<h3>' + esc(title) + '</h3></div>' +
       '<div class="sm-big"><b>' + bigN + '</b><span>' + esc(bigL) + '</span></div><ul class="sm-stats">' + stats.map(function(x){ return '<li><span>' + esc(x[0]) + '</span><b>' + esc(String(x[1])) + '</b></li>'; }).join('') + '</ul>' +
@@ -2542,7 +2552,7 @@ function tbShift(pg, dir){
 }
 function tbTaskPage(pg){ return pg === 'expenses' ? 'bills' : pg; }
 function priIcon(pr){ return pr === 'High' ? '<span class="pri-ico h" aria-hidden="true">!!!</span>' : pr === 'Medium' ? '<span class="pri-ico m" aria-hidden="true">!!</span>' : '<span class="pri-ico l" aria-hidden="true">!</span>'; }
-function eLate(e){ var k = e.it.kind; return !entryDone(e) && e.d < today() && (k === 'task' || k === 'bill' || k === 'debt' || k === 'project' || k === 'checkin' || (k === 'person' && e.sub === 'due')); }
+function eLate(e){ var k = e.it.kind; return e.it.src !== 'ical' && !entryDone(e) && e.d < today() && (k === 'task' || k === 'bill' || k === 'debt' || k === 'project' || k === 'checkin' || (k === 'person' && e.sub === 'due')); }
 function itTime(it){ return (it.kind === 'event' || it.kind === 'task' || it.kind === 'project' || it.kind === 'checkin') && /^\d{2}:\d{2}/.test(it.time || '') ? it.time : ''; }
 function eSort(a, b){ return (entryDone(a) ? 1 : 0) - (entryDone(b) ? 1 : 0) || (a.d || '9999').localeCompare(b.d || '9999') || itTime(a.it).localeCompare(itTime(b.it)) || (PRI_RANK[a.it.priority || ''] - PRI_RANK[b.it.priority || '']); }
 function eCheck(e){
@@ -4003,7 +4013,7 @@ function drawSettings(){
   dr.innerHTML = topBar('<span class="pill c-goal">Backup &amp; devices</span>') +
     '<div class="d-scroll">' +
       '<div><h2 class="d-h">Backup &amp; devices</h2><p class="muted" style="margin:6px 0 0">' + (SYS.on ? 'Everything you enter saves on this device and syncs, locked with your passphrase, to your other devices.' : 'Everything you enter saves automatically in this browser, on this device. Nothing is uploaded anywhere.') + '</p></div>' +
-      sySection() +
+      sySection() + icSection() +
       '<section class="d-sec"><div class="stat-row">' +
         '<div class="tile t-plain"><span class="k">Items</span><span class="v">' + S.items.length + '</span></div>' +
         '<div class="tile t-plain"><span class="k">Last backup</span><span class="v">' + (S.lastBackup ? fmtShort(fromDate(new Date(S.lastBackup))) : 'Never') + '</span></div>' +
@@ -4196,6 +4206,7 @@ document.addEventListener('click', function(e){
     case 'sy-connect': syConnect(); break;
     case 'sy-choose': syConnect(t.getAttribute('data-v')); break;
     case 'sy-now': syncNow().then(function(){ if(D.mode === 'settings') drawSettings(); }); break;
+    case 'ic-copy': icCopy(t.getAttribute('data-v'), t); break;
     case 'sy-off':
       armed(t, function(){ SYS = {on:false}; sySave(); clearTimeout(SY_TIMER); SY_FORM = syBlankForm(); SY_FORM.msg = 'Sync is off on this device. Your entries stay here, and your other devices keep syncing.'; setSync('ok'); renderNotices(); drawSettings(); }, 'Tap again to turn off'); break;
     case 'clear-time': var cti = getItem(D.id); if(cti){ setField(cti, t.getAttribute('data-f'), ''); save(); drawItem(); renderSoon(); } break;
@@ -4761,6 +4772,122 @@ async function syWrite(pl){
   await gh(SYS.token, 'PATCH', '/gists/' + SYS.gistId, {files:files});
   SYS.rev = file.rev; SYS.base = syBase(pl); SYS.lastFrom = file.device; SYS.lastAt = file.at;
 }
+/* ---------- iPhone Calendar: an iPhone Shortcut drops upcoming events into the sync gist as planner-calendar.txt
+   (one event per line: start||end||all day||calendar||title, plus an "updated||time" line). The Planner turns each
+   new event into a to-do on its day. Ids come from the event itself, so every device makes the same to-do and sync
+   never doubles them. Events removed from Calendar disappear here too, unless you already checked them off. ---------- */
+var IC_FILE = 'planner-calendar.txt', IC_KEY = 'personalPlanner.ical', IC_WIN = 28;
+var IC_MON = {jan:1, feb:2, mar:3, apr:4, may:5, jun:6, jul:7, aug:8, sep:9, oct:10, nov:11, dec:12};
+function icLoad(){ try { var o = JSON.parse(localStorage.getItem(IC_KEY) || 'null'); if(o && typeof o === 'object'){ o.known = o.known || {}; return o; } } catch(e){} return {known:{}}; }
+function icStore(o){ try { localStorage.setItem(IC_KEY, JSON.stringify(o)); } catch(e){} }
+function icHM(h, m, ap){ h = +h; if(ap){ h = h % 12 + (/p/i.test(ap) ? 12 : 0); } return pad(h) + ':' + m; }
+function icWhen(v){
+  v = String(v || '').replace(/[  ]/g, ' ').trim(); if(!v) return null;
+  var m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i.exec(v), dt;
+  if(m){
+    if(m[6] && m[4] != null){ dt = new Date(m[1] + '-' + m[2] + '-' + m[3] + 'T' + pad(+m[4]) + ':' + m[5] + ':00' + (m[6].toUpperCase() === 'Z' ? 'Z' : m[6].replace(/^([+-]\d{2})(\d{2})$/, '$1:$2'))); if(!isNaN(dt)) return {d:fromDate(dt), t:pad(dt.getHours()) + ':' + pad(dt.getMinutes())}; }
+    return validISO(m[1] + '-' + m[2] + '-' + m[3]) ? {d:m[1] + '-' + m[2] + '-' + m[3], t:m[4] != null ? pad(+m[4]) + ':' + m[5] : '00:00'} : null;
+  }
+  /* the Shortcuts default, e.g. "Nov 29, 2026 at 9:00 AM" */
+  m = /([A-Za-z]{3,})\.?\s+(\d{1,2}),?\s+(\d{4})(?:\D+?(\d{1,2}):(\d{2})\s*([AaPp])?)?/.exec(v);
+  if(m && IC_MON[m[1].slice(0, 3).toLowerCase()]){ var d1 = iso(+m[3], IC_MON[m[1].slice(0, 3).toLowerCase()], +m[2]); if(validISO(d1)) return {d:d1, t:m[4] ? icHM(m[4], m[5], m[6]) : '00:00'}; }
+  /* "11/29/2026, 9:00 AM" */
+  m = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:\D+?(\d{1,2}):(\d{2})\s*([AaPp])?)?/.exec(v);
+  if(m){ var y2 = +m[3] < 100 ? 2000 + +m[3] : +m[3], d2 = iso(y2, +m[1], +m[2]); if(validISO(d2)) return {d:d2, t:m[4] ? icHM(m[4], m[5], m[6]) : '00:00'}; }
+  var ms = Date.parse(v.replace(/\s+at\s+/i, ' ')); if(!isNaN(ms)){ dt = new Date(ms); return {d:fromDate(dt), t:pad(dt.getHours()) + ':' + pad(dt.getMinutes())}; }
+  return null;
+}
+function icParse(txt){
+  var out = {ok:false, at:'', day:'', events:[]}, seen = {};
+  String(txt || '').split(/\r?\n/).forEach(function(line){
+    if(!line.trim()) return;
+    var f = line.split('||').map(function(x){ return x.trim(); });
+    if(/^updated$/i.test(f[0])){ out.ok = true; out.at = f[1] || ''; var w = icWhen(f[1]); out.day = w ? w.d : ''; return; }
+    if(f.length < 5) return;
+    var s = icWhen(f[0]), e = icWhen(f[1]); if(!s) return;
+    var all = /^(yes|true|1|on)$/i.test(f[2]) || (s.t === '00:00' && !!e && e.t === '00:00' && e.d > s.d);
+    var last = e ? (all && e.t === '00:00' && e.d > s.d ? addDays(e.d, -1) : e.d) : s.d;
+    var title = f.slice(4).join(' || ').trim() || 'Calendar event', cal = f[3], key = h32(cal + '|' + title + '|' + s.d + (all ? '' : 'T' + s.t));
+    if(seen[key]) return; seen[key] = 1;
+    out.events.push({key:key, date:s.d, time:all ? '' : s.t, end:all || !e || e.d !== s.d ? '' : e.t, last:last > s.d ? last : '', all:all, cal:cal, title:title});
+  });
+  if(!validISO(out.day)) out.day = today();
+  return out;
+}
+function icDesc(ev){
+  var when = ev.all ? 'All day' : fmtTime(ev.time) + (ev.end && ev.end !== ev.time ? '–' + fmtTime(ev.end) : '');
+  return 'From your iPhone Calendar' + (ev.cal ? ' (' + ev.cal + ')' : '') + '. ' + when + (ev.last ? ', through ' + fmtShort(ev.last) : '') + '.';
+}
+function icApply(g){
+  var f = g && g.files && g.files[IC_FILE]; if(!f || typeof f.content !== 'string') return 0;
+  var feed = icParse(f.content); if(!feed.ok) return 0;
+  var st = icLoad(), known = st.known, t = today(), inFeed = {}, changed = 0, made = Date.parse(feed.at) || 0;
+  S.items.forEach(function(i){ if(i.src === 'ical' && i.icKey) known[i.icKey] = i.date || t; });
+  feed.events.forEach(function(ev){
+    inFeed[ev.key] = 1;
+    if(ev.date < t || known[ev.key] || getItem('ic-' + ev.key)) return;
+    S.items.push({id:'ic-' + ev.key, kind:'task', name:ev.title, date:ev.date, time:ev.time, description:icDesc(ev), notes:'', subtasks:[], reminder:'', reminderTime:ev.time || '09:00',
+      created:made, updated:made, page:'self', priority:'', done:false, doneDate:'', src:'ical', icKey:ev.key, cal:ev.cal});
+    known[ev.key] = ev.date; changed++;
+  });
+  /* gone from Calendar: take it off too (only upcoming ones the Shortcut covers, and never ones you checked off) */
+  var lim = addDays(feed.day, IC_WIN), n0 = S.items.length;
+  S.items = S.items.filter(function(i){
+    var gone = i.src === 'ical' && i.icKey && !i.done && i.date > feed.day && i.date <= lim && !inFeed[i.icKey];
+    if(gone) delete known[i.icKey];
+    return !gone;
+  });
+  changed += n0 - S.items.length;
+  var old = addDays(t, -60); Object.keys(known).forEach(function(k){ if(!(known[k] >= old)) delete known[k]; });
+  var cals = {}; feed.events.forEach(function(ev){ if(ev.cal) cals[ev.cal] = 1; });
+  var fresh = st.at !== feed.at;
+  st.at = feed.at; st.day = feed.day; st.n = feed.events.filter(function(ev){ return ev.date >= t; }).length; st.cals = Object.keys(cals); st.known = known;
+  icStore(st);
+  if(changed) save();
+  return changed || (fresh ? -1 : 0);
+}
+function icWhenLabel(at){
+  var w = icWhen(at); if(!w) return '';
+  var d = w.d === today() ? 'Today' : w.d === addDays(today(), -1) ? 'Yesterday' : fmtShort(w.d);
+  return d + (w.t && w.t !== '00:00' ? ' at ' + fmtTime(w.t) : '');
+}
+function icSection(){
+  if(JOURNAL || !SYS.on) return '';
+  var st = icLoad(), on = !!st.at;
+  var status = on ? '<b>Connected.</b> Last update from your iPhone: <b>' + esc(icWhenLabel(st.at)) + '</b> · ' + plural(st.n || 0, 'upcoming event') + (st.cals && st.cals.length ? ' from ' + esc(st.cals.slice(0, 4).join(', ')) + (st.cals.length > 4 ? ' and more' : '') : '') + '.'
+    : '<b>Not set up yet.</b> Build the Shortcut below on your iPhone. Once it runs, your events show up here as to-dos.';
+  var cp = function(v, label){ return '<button type="button" class="btn sm ic-cp" data-act="ic-copy" data-v="' + v + '">' + label + '</button>'; };
+  return '<section class="d-sec sy-sec ic-sec' + (on ? ' on' : '') + '"><h3>iPhone Calendar' + (on ? ' <span class="sy-badge">On</span>' : '') + '</h3>' +
+    '<p class="sy-status"><span class="sy-dot' + (on ? '' : ' sy-offline') + '"></span><span>' + status + '</span></p>' +
+    '<p>Your Calendar events come in as to-dos on <b>Self-Care | Personal</b>, on their day and time. Check them off like any to-do. Moved or deleted events update here the next time the Shortcut runs.</p>' +
+    '<details class="ic-how"' + (on ? '' : ' open') + '><summary>How to set up the Shortcut</summary>' +
+    '<p class="hint">Do this once, on your iPhone. These copy buttons fill in the exact values for you.</p>' +
+    '<div class="ic-cps">' + cp('url', 'Copy URL') + cp('key', 'Copy key line') + cp('file', 'Copy file name') + '</div>' +
+    '<p class="hint" id="ic-msg" role="status"></p>' +
+    '<ol class="steps ic-steps">' +
+      '<li>Open <b>Shortcuts</b>, tap <b>+</b> and name it <b>Planner Calendar</b>.</li>' +
+      '<li>Add <b>Find Calendar Events</b>. Tap <b>Add Filter</b> and set <b>Start Date</b> · <b>is in the next</b> · <b>30 days</b>. Turn on <b>Sort by Start Date</b>, <b>Oldest First</b>. To leave a calendar out, add a filter like <b>Calendar</b> · <b>is not</b> · <b>Birthdays</b>.</li>' +
+      '<li>Add <b>Repeat with Each</b>. Inside it, add <b>Text</b> and build this line, using the blue <b>Repeat Item</b> variable and picking each detail:<code class="ic-code">Start Date||End Date||Is All Day||Calendar||Title</code>Tap <b>Start Date</b>, then <b>End Date</b>, and set <b>Date Format</b> to <b>ISO 8601</b> with <b>Include ISO 8601 Time</b> on.</li>' +
+      '<li>After <b>End Repeat</b>, add <b>Combine Text</b> with <b>Repeat Results</b> and <b>New Lines</b>.</li>' +
+      '<li>Add another <b>Text</b>. On the first line type <code>updated||</code> and add <b>Current Date</b> (also <b>ISO 8601</b> with time). On the next line add <b>Combined Text</b>.</li>' +
+      '<li>Add <b>Get Contents of URL</b>. Paste the <b>URL</b>. Tap <b>Show More</b>: set <b>Method</b> to <b>PATCH</b>. Under <b>Headers</b>, add <code>Authorization</code> and paste the <b>key line</b>, then add <code>Accept</code> with <code>application/vnd.github+json</code>.</li>' +
+      '<li>Set <b>Request Body</b> to <b>JSON</b>. Add a <b>Dictionary</b> field named <code>files</code>. Inside it, add a <b>Dictionary</b> named with the <b>file name</b> (<code>' + IC_FILE + '</code>). Inside that, add a <b>Text</b> field named <code>content</code> and set it to the <b>Text</b> from step 5.</li>' +
+      '<li>Tap <b>▶</b> to run it once, then tap <b>Sync now</b> here. Your events show up as to-dos.</li>' +
+      '<li>Make it run on its own: <b>Automation</b> tab → <b>+</b> → <b>Time of Day</b> (for example 7:00 AM, Daily) → <b>Run Immediately</b> → pick <b>Planner Calendar</b>. Add another with <b>App</b> → <b>Calendar</b> → <b>Is Closed</b> so changes come over right after you edit an event.</li>' +
+    '</ol><p class="hint">Only each event’s title, time and calendar name are sent, into the same secret GitHub file space your sync uses. Your planner entries stay locked with your passphrase.</p></details></section>';
+}
+function icCopy(v, btn){
+  var txt = v === 'url' ? 'https://api.github.com/gists/' + SYS.gistId : v === 'key' ? 'Bearer ' + SYS.token : IC_FILE;
+  var msg = document.getElementById('ic-msg'), label = v === 'url' ? 'URL' : v === 'key' ? 'Key line' : 'File name';
+  function ok(){ if(msg) msg.textContent = label + ' copied. Paste it into the Shortcut.'; if(btn){ var o = btn.textContent; btn.textContent = 'Copied'; setTimeout(function(){ btn.textContent = o; }, 1600); } }
+  function fallback(){
+    var ta = document.createElement('textarea'); ta.value = txt; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
+    var done = false; try { ta.setSelectionRange(0, txt.length); done = document.execCommand('copy'); } catch(e){} document.body.removeChild(ta);
+    if(done) ok(); else if(msg) msg.textContent = 'Copying is blocked here. ' + (v === 'key' ? 'Use the GitHub key you saved, with Bearer and a space in front of it.' : txt);
+  }
+  try { if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(txt).then(ok, fallback); return; } } catch(e){}
+  fallback();
+}
 function syErrText(e){
   var c = e && e.code;
   if(c === 401) return 'GitHub no longer accepts your key. Turn sync off and back on with a new key.';
@@ -4787,6 +4914,11 @@ async function syncNow(){
       else { SYS.rev = remote.rev; SYS.base = syBase(syPayload(S)); SYS.lastFrom = remote.device || ''; SYS.lastAt = remote.at || ''; }
     } else if(syChanged(syPayload(S), SYS.base)){
       await syWrite(syPayload(S));
+    }
+    if(!JOURNAL){
+      var icn = icApply(g);
+      if(icn > 0){ render(); renderNotices(); if(syChanged(syPayload(S), SYS.base)) await syWrite(syPayload(S)); }
+      if(icn && D.mode === 'settings') drawSettings();
     }
     SYS.last = Date.now(); SYS.err = ''; sySave(); syState('ok');
   } catch(e){
@@ -5009,7 +5141,7 @@ if(/^https?:$/.test(location.protocol)){
   if('serviceWorker' in navigator){ window.addEventListener('load', function(){ navigator.serviceWorker.register('sw.js').catch(function(){}); }); }
 }
 
-window.__planner = {get state(){ return S; }, render:render, flush:flush, sky:sky, moonLon:moonLon, sunLon:sunLon, parseContent:parseContent, refreshWeather:refreshWeather, wx:function(){ return WX; }};
+window.__planner = {get state(){ return S; }, render:render, icParse:icParse, isOverdue:isOverdue, flush:flush, sky:sky, moonLon:moonLon, sunLon:sunLon, parseContent:parseContent, refreshWeather:refreshWeather, wx:function(){ return WX; }};
 
 setSync(storageOK ? 'ok' : 'off');
 route();
