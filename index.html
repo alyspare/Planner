@@ -839,6 +839,8 @@ main.sw-r{animation:swInR .24s ease-out}
 .ic-cps{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 4px}
 .ic-cp{min-height:38px}
 .ic-steps li{margin-bottom:8px;font-size:13.5px;line-height:1.5}
+.ic-sec-list{margin:6px 0 0;padding-left:18px}
+.ic-sec-list li{margin-bottom:4px}
 .ic-code,.ic-steps code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;background:#F4EEE9;border-radius:6px;padding:1px 6px;overflow-wrap:anywhere}
 .ic-code{display:block;margin:6px 0;padding:8px 10px}
 
@@ -4777,6 +4779,8 @@ async function syWrite(pl){
    new event into a to-do on its day. Ids come from the event itself, so every device makes the same to-do and sync
    never doubles them. Events removed from Calendar disappear here too, unless you already checked them off. ---------- */
 var IC_FILE = 'planner-calendar.txt', IC_KEY = 'personalPlanner.ical', IC_WIN = 28;
+/* the GitHub workflow that fills planner-calendar.txt from public iCloud calendar links (copied from the setup steps) */
+var IC_YML = "# Planner calendar sync\n# Every hour this reads your iCloud calendar link(s) and puts the next 30 days of\n# events into your Planner's sync, where they show up as to-dos.\n# It needs three repository secrets: CALENDAR_LINKS, GIST_TOKEN and GIST_ID.\nname: Calendar sync\n\non:\n  schedule:\n    - cron: '23 * * * *'\n  workflow_dispatch:\n\npermissions:\n  contents: read\n\njobs:\n  sync:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - uses: actions/setup-python@v6\n        with:\n          python-version: '3.12'\n      - name: Install calendar tools\n        run: pip install --quiet --disable-pip-version-check icalendar recurring-ical-events requests\n      - name: Send calendar to the Planner\n        env:\n          CALENDAR_LINKS: ${{ secrets.CALENDAR_LINKS }}\n          GIST_TOKEN: ${{ secrets.GIST_TOKEN }}\n          GIST_ID: ${{ secrets.GIST_ID }}\n          PLANNER_TZ: America/Chicago\n        run: |\n          python - <<'PY'\n          import os, re, sys, datetime as dt\n          from zoneinfo import ZoneInfo\n          import requests, icalendar, recurring_ical_events\n\n          FILE, DAYS, REFRESH_HOURS = 'planner-calendar.txt', 30, 3\n          API = os.environ.get('GIST_API') or 'https://api.github.com'\n          TZ = ZoneInfo(os.environ.get('PLANNER_TZ') or 'America/Chicago')\n          links = [x for x in re.split(r'\\s+', os.environ.get('CALENDAR_LINKS', '')) if x.lower().startswith(('webcal:', 'http:', 'https:'))]\n          token = re.sub(r'^bearer\\s+', '', os.environ.get('GIST_TOKEN', '').strip(), flags=re.I)\n          gist = os.environ.get('GIST_ID', '').strip().rstrip('/').split('/')[-1]\n          missing = [n for n, v in (('CALENDAR_LINKS', links), ('GIST_TOKEN', token), ('GIST_ID', gist)) if not v]\n          if missing:\n              sys.exit('Missing or empty secret: ' + ', '.join(missing))\n\n          now = dt.datetime.now(TZ)\n          start = now.date()\n          stop = start + dt.timedelta(days=DAYS)\n\n          def clean(v):\n              return re.sub(r'\\s+', ' ', str(v or '')).strip()\n\n          def stamp(v):\n              if isinstance(v, dt.datetime):\n                  if v.tzinfo is None:\n                      v = v.replace(tzinfo=TZ)\n                  return v.astimezone(TZ).isoformat(timespec='seconds')\n              return v.isoformat()\n\n          rows = []\n          for n, url in enumerate(links, 1):\n              url = re.sub(r'^webcal://', 'https://', url, flags=re.I)\n              try:\n                  r = requests.get(url, timeout=30, headers={'User-Agent': 'planner-calendar-sync'})\n                  r.raise_for_status()\n                  cal = icalendar.Calendar.from_ical(r.content)\n                  found = recurring_ical_events.of(cal).between(start, stop)\n              except Exception as e:\n                  sys.exit('Calendar link %d could not be read (%s). Nothing was changed.' % (n, type(e).__name__))\n              name = clean(cal.get('X-WR-CALNAME')) or 'Calendar %d' % n\n              for ev in found:\n                  if clean(ev.get('STATUS')).upper() == 'CANCELLED' or ev.get('DTSTART') is None:\n                      continue\n                  s = ev.get('DTSTART').dt\n                  e = ev.get('DTEND').dt if ev.get('DTEND') is not None else None\n                  if e is None and ev.get('DURATION') is not None:\n                      e = s + ev.get('DURATION').dt\n                  all_day = not isinstance(s, dt.datetime)\n                  if e is None:\n                      e = s + dt.timedelta(days=1) if all_day else s\n                  title = clean(ev.get('SUMMARY')) or 'Calendar event'\n                  rows.append((stamp(s), '||'.join([stamp(s), stamp(e), 'Yes' if all_day else 'No', name, title])))\n          events = [line for _, line in sorted(set(rows))]\n\n          head = {'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json'}\n          g = requests.get('%s/gists/%s' % (API, gist), headers=head, timeout=30)\n          if g.status_code in (401, 403):\n              sys.exit('GitHub did not accept GIST_TOKEN. Paste your GitHub key into that secret again.')\n          if g.status_code == 404:\n              sys.exit('GIST_ID was not found. Copy your sync ID from the Planner again.')\n          g.raise_for_status()\n          old = ((g.json().get('files') or {}).get(FILE) or {}).get('content') or ''\n          old_lines = old.strip().splitlines()\n          try:\n              old_at = dt.datetime.fromisoformat(old_lines[0].split('||', 1)[1].strip())\n          except Exception:\n              old_at = None\n          if old_lines[1:] == events and old_at and now - old_at < dt.timedelta(hours=REFRESH_HOURS):\n              print('No calendar changes. %d upcoming events.' % len(events))\n              sys.exit(0)\n          body = '\\n'.join(['updated||' + now.isoformat(timespec='seconds')] + events) + '\\n'\n          p = requests.patch('%s/gists/%s' % (API, gist), headers=head, json={'files': {FILE: {'content': body}}}, timeout=30)\n          if p.status_code >= 300:\n              sys.exit('GitHub would not save the calendar (error %d).' % p.status_code)\n          print('Sent %d upcoming events from %d calendar(s) to the Planner.' % (len(events), len(links)))\n          PY\n";
 var IC_MON = {jan:1, feb:2, mar:3, apr:4, may:5, jun:6, jul:7, aug:8, sep:9, oct:10, nov:11, dec:12};
 function icLoad(){ try { var o = JSON.parse(localStorage.getItem(IC_KEY) || 'null'); if(o && typeof o === 'object'){ o.known = o.known || {}; return o; } } catch(e){} return {known:{}}; }
 function icStore(o){ try { localStorage.setItem(IC_KEY, JSON.stringify(o)); } catch(e){} }
@@ -4821,16 +4825,20 @@ function icDesc(ev){
 function icApply(g){
   var f = g && g.files && g.files[IC_FILE]; if(!f || typeof f.content !== 'string') return 0;
   var feed = icParse(f.content); if(!feed.ok) return 0;
-  var st = icLoad(), known = st.known, t = today(), inFeed = {}, changed = 0, made = Date.parse(feed.at) || 0;
-  S.items.forEach(function(i){ if(i.src === 'ical' && i.icKey) known[i.icKey] = i.date || t; });
+  var st = icLoad(), known = st.known || {}, blocked = st.blocked || {}, t = today(), inFeed = {}, present = {}, changed = 0, made = Date.parse(feed.at) || 0;
+  feed.events.forEach(function(ev){ inFeed[ev.key] = 1; });
+  S.items.forEach(function(i){ if(i.src === 'ical' && i.icKey) present[i.icKey] = i.date || t; });
+  /* a calendar to-do that vanished while its event is still in Calendar was deleted by you (here or on another device): don't bring it back.
+     One that vanished because its event left Calendar may come back if the event does. */
+  Object.keys(known).forEach(function(k){ if(!present[k]){ if(inFeed[k]) blocked[k] = known[k]; delete known[k]; } });
+  Object.keys(present).forEach(function(k){ known[k] = present[k]; delete blocked[k]; });
   feed.events.forEach(function(ev){
-    inFeed[ev.key] = 1;
-    if(ev.date < t || known[ev.key] || getItem('ic-' + ev.key)) return;
+    if(ev.date < t || present[ev.key] || blocked[ev.key] || getItem('ic-' + ev.key)) return;
     S.items.push({id:'ic-' + ev.key, kind:'task', name:ev.title, date:ev.date, time:ev.time, description:icDesc(ev), notes:'', subtasks:[], reminder:'', reminderTime:ev.time || '09:00',
       created:made, updated:made, page:'self', priority:'', done:false, doneDate:'', src:'ical', icKey:ev.key, cal:ev.cal});
     known[ev.key] = ev.date; changed++;
   });
-  /* gone from Calendar: take it off too (only upcoming ones the Shortcut covers, and never ones you checked off) */
+  /* gone from Calendar: take it off too (only upcoming ones the calendar feed covers, and never ones you checked off) */
   var lim = addDays(feed.day, IC_WIN), n0 = S.items.length;
   S.items = S.items.filter(function(i){
     var gone = i.src === 'ical' && i.icKey && !i.done && i.date > feed.day && i.date <= lim && !inFeed[i.icKey];
@@ -4838,10 +4846,11 @@ function icApply(g){
     return !gone;
   });
   changed += n0 - S.items.length;
-  var old = addDays(t, -60); Object.keys(known).forEach(function(k){ if(!(known[k] >= old)) delete known[k]; });
+  var old = addDays(t, -60);
+  [known, blocked].forEach(function(m){ Object.keys(m).forEach(function(k){ if(!(m[k] >= old)) delete m[k]; }); });
   var cals = {}; feed.events.forEach(function(ev){ if(ev.cal) cals[ev.cal] = 1; });
   var fresh = st.at !== feed.at;
-  st.at = feed.at; st.day = feed.day; st.n = feed.events.filter(function(ev){ return ev.date >= t; }).length; st.cals = Object.keys(cals); st.known = known;
+  st.at = feed.at; st.day = feed.day; st.n = feed.events.filter(function(ev){ return ev.date >= t; }).length; st.cals = Object.keys(cals); st.known = known; st.blocked = blocked;
   icStore(st);
   if(changed) save();
   return changed || (fresh ? -1 : 0);
@@ -4854,36 +4863,33 @@ function icWhenLabel(at){
 function icSection(){
   if(JOURNAL || !SYS.on) return '';
   var st = icLoad(), on = !!st.at;
-  var status = on ? '<b>Connected.</b> Last update from your iPhone: <b>' + esc(icWhenLabel(st.at)) + '</b> · ' + plural(st.n || 0, 'upcoming event') + (st.cals && st.cals.length ? ' from ' + esc(st.cals.slice(0, 4).join(', ')) + (st.cals.length > 4 ? ' and more' : '') : '') + '.'
-    : '<b>Not set up yet.</b> Build the Shortcut below on your iPhone. Once it runs, your events show up here as to-dos.';
+  var status = on ? '<b>Connected.</b> Last calendar update: <b>' + esc(icWhenLabel(st.at)) + '</b> · ' + plural(st.n || 0, 'upcoming event') + (st.cals && st.cals.length ? ' from ' + esc(st.cals.slice(0, 4).join(', ')) + (st.cals.length > 4 ? ' and more' : '') : '') + '.'
+    : '<b>Not set up yet.</b> Follow the steps below. Once GitHub runs, your events show up here as to-dos.';
   var cp = function(v, label){ return '<button type="button" class="btn sm ic-cp" data-act="ic-copy" data-v="' + v + '">' + label + '</button>'; };
   return '<section class="d-sec sy-sec ic-sec' + (on ? ' on' : '') + '"><h3>iPhone Calendar' + (on ? ' <span class="sy-badge">On</span>' : '') + '</h3>' +
     '<p class="sy-status"><span class="sy-dot' + (on ? '' : ' sy-offline') + '"></span><span>' + status + '</span></p>' +
-    '<p>Your Calendar events come in as to-dos on <b>Self-Care | Personal</b>, on their day and time. Check them off like any to-do. Moved or deleted events update here the next time the Shortcut runs.</p>' +
-    '<details class="ic-how"' + (on ? '' : ' open') + '><summary>How to set up the Shortcut</summary>' +
-    '<p class="hint">Do this once, on your iPhone. These copy buttons fill in the exact values for you.</p>' +
-    '<div class="ic-cps">' + cp('url', 'Copy URL') + cp('key', 'Copy key line') + cp('file', 'Copy file name') + '</div>' +
+    '<p>Your Calendar events come in as to-dos on <b>Self-Care | Personal</b>, on their day and time. Check them off like any to-do. GitHub checks your calendar every hour, so moved or deleted events update here within about an hour.</p>' +
+    '<details class="ic-how"' + (on ? '' : ' open') + '><summary>How to set it up</summary>' +
+    '<p class="hint">Do this once. Use Safari for the GitHub steps, not the GitHub app (the app can’t add files or secrets).</p>' +
+    '<div class="ic-cps">' + cp('yml', 'Copy workflow file') + cp('token', 'Copy GitHub key') + cp('id', 'Copy sync ID') + '</div>' +
     '<p class="hint" id="ic-msg" role="status"></p>' +
     '<ol class="steps ic-steps">' +
-      '<li>Open <b>Shortcuts</b>, tap <b>+</b> and name it <b>Planner Calendar</b>.</li>' +
-      '<li>Add <b>Find Calendar Events</b>. Tap <b>Add Filter</b> and set <b>Start Date</b> · <b>is in the next</b> · <b>30 days</b>. Turn on <b>Sort by Start Date</b>, <b>Oldest First</b>. To leave a calendar out, add a filter like <b>Calendar</b> · <b>is not</b> · <b>Birthdays</b>.</li>' +
-      '<li>Add <b>Repeat with Each</b>. Inside it, add <b>Text</b> and build this line, using the blue <b>Repeat Item</b> variable and picking each detail:<code class="ic-code">Start Date||End Date||Is All Day||Calendar||Title</code>Tap <b>Start Date</b>, then <b>End Date</b>, and set <b>Date Format</b> to <b>ISO 8601</b> with <b>Include ISO 8601 Time</b> on.</li>' +
-      '<li>After <b>End Repeat</b>, add <b>Combine Text</b> with <b>Repeat Results</b> and <b>New Lines</b>.</li>' +
-      '<li>Add another <b>Text</b>. On the first line type <code>updated||</code> and add <b>Current Date</b> (also <b>ISO 8601</b> with time). On the next line add <b>Combined Text</b>.</li>' +
-      '<li>Add <b>Get Contents of URL</b>. Paste the <b>URL</b>. Tap <b>Show More</b>: set <b>Method</b> to <b>PATCH</b>. Under <b>Headers</b>, add <code>Authorization</code> and paste the <b>key line</b>, then add <code>Accept</code> with <code>application/vnd.github+json</code>.</li>' +
-      '<li>Set <b>Request Body</b> to <b>JSON</b>. Add a <b>Dictionary</b> field named <code>files</code>. Inside it, add a <b>Dictionary</b> named with the <b>file name</b> (<code>' + IC_FILE + '</code>). Inside that, add a <b>Text</b> field named <code>content</code> and set it to the <b>Text</b> from step 5.</li>' +
-      '<li>Tap <b>▶</b> to run it once, then tap <b>Sync now</b> here. Your events show up as to-dos.</li>' +
-      '<li>Make it run on its own: <b>Automation</b> tab → <b>+</b> → <b>Time of Day</b> (for example 7:00 AM, Daily) → <b>Run Immediately</b> → pick <b>Planner Calendar</b>. Add another with <b>App</b> → <b>Calendar</b> → <b>Is Closed</b> so changes come over right after you edit an event.</li>' +
-    '</ol><p class="hint">Only each event’s title, time and calendar name are sent, into the same secret GitHub file space your sync uses. Your planner entries stay locked with your passphrase.</p></details></section>';
+      '<li><b>Get your calendar link.</b> In the <b>Calendar</b> app, tap <b>Calendars</b>, then the <b>ⓘ</b> next to a calendar. Turn on <b>Public Calendar</b>, tap <b>Share Link</b>, then <b>Copy</b>. Paste it into Notes for now. Do this for each calendar you want.</li>' +
+      '<li><b>Make a private repo.</b> On github.com, tap <b>+</b>, then <b>New repository</b>. Name it <code>planner-calendar</code>, choose <b>Private</b>, and tap <b>Create repository</b>.</li>' +
+      '<li><b>Add the workflow file.</b> In the new repo, tap <b>creating a new file</b> (or <b>Add file</b> → <b>Create new file</b>). For the name, type <code>.github/workflows/calendar.yml</code>. Tap <b>Copy workflow file</b> here, paste it in, then tap <b>Commit changes</b>.</li>' +
+      '<li><b>Add three secrets.</b> In the repo, open <b>Settings</b> (on a phone it may be under <b>⋯</b>) → <b>Secrets and variables</b> → <b>Actions</b> → <b>New repository secret</b>. Add each one with the exact name:' +
+        '<ul class="ic-sec-list"><li><code>CALENDAR_LINKS</code>: your calendar link (for more than one, one per line)</li><li><code>GIST_TOKEN</code>: tap <b>Copy GitHub key</b> here</li><li><code>GIST_ID</code>: tap <b>Copy sync ID</b> here</li></ul></li>' +
+      '<li><b>Run it once.</b> Open the <b>Actions</b> tab, tap <b>Calendar sync</b>, then <b>Run workflow</b>. When it shows a green check, tap <b>Sync now</b> here. From then on it runs every hour by itself.</li>' +
+    '</ol><p class="hint">Anyone who has a calendar’s public link could view that calendar, so keep the link to yourself. Only each event’s title, time and calendar name come into your sync. Your planner entries stay locked with your passphrase.</p></details></section>';
 }
 function icCopy(v, btn){
-  var txt = v === 'url' ? 'https://api.github.com/gists/' + SYS.gistId : v === 'key' ? 'Bearer ' + SYS.token : IC_FILE;
-  var msg = document.getElementById('ic-msg'), label = v === 'url' ? 'URL' : v === 'key' ? 'Key line' : 'File name';
-  function ok(){ if(msg) msg.textContent = label + ' copied. Paste it into the Shortcut.'; if(btn){ var o = btn.textContent; btn.textContent = 'Copied'; setTimeout(function(){ btn.textContent = o; }, 1600); } }
+  var txt = v === 'yml' ? IC_YML : v === 'token' ? SYS.token : v === 'id' ? SYS.gistId : '';
+  var msg = document.getElementById('ic-msg'), label = v === 'yml' ? 'Workflow file' : v === 'token' ? 'GitHub key' : 'Sync ID';
+  function ok(){ if(msg) msg.textContent = label + ' copied. Paste it into GitHub.'; if(btn){ var o = btn.textContent; btn.textContent = 'Copied'; setTimeout(function(){ btn.textContent = o; }, 1600); } }
   function fallback(){
     var ta = document.createElement('textarea'); ta.value = txt; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
     var done = false; try { ta.setSelectionRange(0, txt.length); done = document.execCommand('copy'); } catch(e){} document.body.removeChild(ta);
-    if(done) ok(); else if(msg) msg.textContent = 'Copying is blocked here. ' + (v === 'key' ? 'Use the GitHub key you saved, with Bearer and a space in front of it.' : txt);
+    if(done) ok(); else if(msg) msg.textContent = 'Copying is blocked here. ' + (v === 'token' ? 'Use the GitHub key you saved in Passwords.' : v === 'id' ? 'Your sync ID is ' + txt + '.' : 'Ask Claude to send the workflow file.');
   }
   try { if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(txt).then(ok, fallback); return; } } catch(e){}
   fallback();
